@@ -1,4 +1,4 @@
-import { type Chain } from "./chain.js";
+import { type Chain, type ContractMeta } from "./chain.js";
 import { type PqKeys } from "./keys.js";
 export type SetupStep = "checking" | "uploading" | "registering" | "verifying" | "done";
 export interface SetupStatus {
@@ -43,6 +43,26 @@ export declare function pqwalletInfo(chain: Chain, account: string, tries?: numb
 /** pause before a get_info read is tried again (tests shorten it) */
 export declare let pqwalletInfoRetryMs: number;
 export declare function setPqwalletInfoRetryMs(ms: number): void;
+/**
+ * Whether an account is what this wallet's activation leaves behind, by the chain's own record of it.
+ * get_info and the registered key say who the contract answers to; they do not say that the contract is
+ * the reviewed one, nor that it decides everything. An account installed by the command-line tool and
+ * never locked, or carrying an older build, passes those two reads and is still open to its first,
+ * ordinary key (whose public key its first transaction revealed).
+ */
+export interface AccountCheck {
+    /** the contract there is the one bundled with this library, byte for byte */
+    knownContract: boolean;
+    /** the contract decides calls, transactions and uploads; false when the ordinary key still decides one of them */
+    locked: boolean;
+    /** the chain's record; null when there is no contract at the address */
+    meta: ContractMeta | null;
+}
+export declare function judgeAccount(meta: ContractMeta | null): AccountCheck;
+/** True when nothing about the account is left to its ordinary key and the contract is the known one. */
+export declare const accountSound: (c: AccountCheck) => boolean;
+/** Reads the chain's record of the account and judges it. Throws when the node cannot be asked. */
+export declare function checkPqwalletAccount(chain: Chain, account: string): Promise<AccountCheck>;
 export declare function registeredPublicKey(chain: Chain, account: string): Promise<Uint8Array | null>;
 /**
  * The operations of the single activation transaction, in order: install the contract with every

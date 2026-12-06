@@ -51,6 +51,25 @@ export interface HistoryItem {
     burnedForVhp: string | null;
     reverted: boolean;
 }
+/** The chain's record of a contract (koinos.chain.contract_metadata_object). */
+export interface ContractMeta {
+    /** SHA-256 of the bytecode as lower-case hex; "" when the chain's hash is not a SHA-256 multihash */
+    sha256: string;
+    system: boolean;
+    /** the contract, not the address's ordinary key, decides: calls made in the account's name */
+    authorizesCall: boolean;
+    /** ... transactions the account pays for or whose nonce it uses */
+    authorizesTransaction: boolean;
+    /** ... replacing the contract itself */
+    authorizesUpload: boolean;
+}
+/**
+ * get_contract_metadata_result { contract_metadata_object value = 1; } with
+ * contract_metadata_object { bytes hash = 1; bool system = 2; bool authorizes_call_contract = 3;
+ * bool authorizes_transaction_application = 4; bool authorizes_upload_contract = 5; }.
+ * The hash is a multihash: 0x12 0x20 and the 32 SHA-256 bytes.
+ */
+export declare function decodeContractMeta(result: Uint8Array): ContractMeta;
 /**
  * Thrown when a signed transaction was submitted and the node gave no clear answer: it may be in the
  * mempool, it may be mined in a moment, it may be lost. The caller must not sign a replacement until
@@ -88,6 +107,13 @@ export declare class Chain {
      */
     chainId(): Promise<string>;
     headHeight(): Promise<string>;
+    /**
+     * What the chain records about the contract at an address: the hash of its bytecode and which of the
+     * account's three authorities the contract decides (the chain's get_contract_metadata system call, asked
+     * through chain.invoke_system_call). null when there is no contract there. Throws when the node does not
+     * answer or refuses the call: "could not ask" is never "nothing there".
+     */
+    contractMeta(address: string): Promise<ContractMeta | null>;
     /**
      * Builds a token transfer, signs it with the ML-DSA key for the account's mode, checks the signature
      * locally, submits. `contract` is the token (KCS-4 `transfer` entry point); it defaults to KOIN, and any

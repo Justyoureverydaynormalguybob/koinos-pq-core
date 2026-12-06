@@ -83,6 +83,31 @@ export function isAddress(s) {
         return false;
     }
 }
+/** koinos.chain.system_call_id.get_contract_metadata */
+const GET_CONTRACT_METADATA = 112;
+/**
+ * get_contract_metadata_result { contract_metadata_object value = 1; } with
+ * contract_metadata_object { bytes hash = 1; bool system = 2; bool authorizes_call_contract = 3;
+ * bool authorizes_transaction_application = 4; bool authorizes_upload_contract = 5; }.
+ * The hash is a multihash: 0x12 0x20 and the 32 SHA-256 bytes.
+ */
+export function decodeContractMeta(result) {
+    const inner = decodeFields(result).get(1)?.[0];
+    if (!(inner instanceof Uint8Array))
+        throw new Error("the node's answer is not a contract record");
+    const f = decodeFields(inner);
+    const flag = (n) => {
+        const v = f.get(n)?.[0];
+        return typeof v === "bigint" && v !== 0n;
+    };
+    const hash = f.get(1)?.[0];
+    let sha256 = "";
+    if (hash instanceof Uint8Array && hash.length === 34 && hash[0] === 0x12 && hash[1] === 0x20) {
+        for (const b of hash.subarray(2))
+            sha256 += b.toString(16).padStart(2, "0");
+    }
+    return { sha256, system: flag(2), authorizesCall: flag(3), authorizesTransaction: flag(4), authorizesUpload: flag(5) };
+}
 /**
  * Thrown when a signed transaction was submitted and the node gave no clear answer: it may be in the
  * mempool, it may be mined in a moment, it may be lost. The caller must not sign a replacement until
@@ -168,6 +193,23 @@ export class Chain {
     async headHeight() {
         const h = (await this.provider.getHeadInfo());
         return h.head_topology?.height ?? "0";
+    }
+    /**
+     * What the chain records about the contract at an address: the hash of its bytecode and which of the
+     * account's three authorities the contract decides (the chain's get_contract_metadata system call, asked
+     * through chain.invoke_system_call). null when there is no contract there. Throws when the node does not
+     * answer or refuses the call: "could not ask" is never "nothing there".
+     */
+    async contractMeta(address) {
+        const id = utils.decodeBase58(address);
+        if (id.length !== 25)
+            throw new Error("not a Koinos address");
+        // get_contract_metadata_arguments { bytes contract_id = 1; }
+        const args = new Uint8Array(2 + id.length);
+        args.set([0x0a, id.length]);
+        args.set(id, 2);
+        const r = (await this.provider.call("chain.invoke_system_call", { id: GET_CONTRACT_METADATA, args: utils.encodeBase64url(args) }));
+        return r.value ? decodeContractMeta(utils.decodeBase64url(r.value)) : null;
     }
     /**
      * Builds a token transfer, signs it with the ML-DSA key for the account's mode, checks the signature

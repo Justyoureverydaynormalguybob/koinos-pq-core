@@ -9,7 +9,9 @@
 //      contract's legacy fallback accepts the bootstrap signature only while no key is registered).
 //      Both land in the same block or neither does, so there is no moment at which the contract is
 //      installed while the bootstrap key, whose public key that transaction reveals, still rules it.
-//   3. Check the registered key is ours. From then on the account answers only to ML-DSA-44.
+//   3. Check the registered key is ours, and that the chain's own record of the account says what the
+//      upload asked for: this contract (by the hash of its bytecode) deciding calls, transactions and
+//      uploads. From then on the account answers only to ML-DSA-44.
 //
 // An account left installed-but-unregistered by an older two-step activation (or the CLI) is finished
 // with a register-only transaction.
@@ -19,7 +21,7 @@
 import { Transaction, utils } from "koilib";
 import { callContractOperation, decodeGetInfoResult, decodeGetPublicKeyResult, encodeSetPublicKeyArgs, PQWALLET_ENTRY } from "./abi-lite.js";
 import { isRefusal } from "./chain.js";
-import { loadPqwalletBytecode, pqwalletAbi } from "./contract.js";
+import { loadPqwalletBytecode, pqwalletAbi, PQWALLET_WASM_SHA256 } from "./contract.js";
 import { bootstrapSigner } from "./keys.js";
 import { proofOfPossession } from "./sign.js";
 /**
@@ -82,6 +84,25 @@ export let pqwalletInfoRetryMs = 400;
 export function setPqwalletInfoRetryMs(ms) {
     pqwalletInfoRetryMs = ms;
 }
+export function judgeAccount(meta) {
+    return {
+        knownContract: !!meta && meta.sha256 === PQWALLET_WASM_SHA256,
+        locked: !!meta && meta.authorizesCall && meta.authorizesTransaction && meta.authorizesUpload,
+        meta,
+    };
+}
+/** True when nothing about the account is left to its ordinary key and the contract is the known one. */
+export const accountSound = (c) => c.knownContract && c.locked;
+/** Reads the chain's record of the account and judges it. Throws when the node cannot be asked. */
+export async function checkPqwalletAccount(chain, account) {
+    return judgeAccount(await chain.contractMeta(account));
+}
+/** The reason an account is not sound, in words; `tail` says what the caller did about it. */
+function unsoundReason(c, tail) {
+    if (!c.knownContract)
+        return `the contract on this account is not the one this wallet installs (another version of it, or another contract that answers the same way); ${tail}`;
+    return `the contract on this account does not decide all of calls, transactions and uploads, so the account's first, ordinary key still has a say; ${tail}`;
+}
 export async function registeredPublicKey(chain, account) {
     return decodeGetPublicKeyResult(await chain.read(account, PQWALLET_ENTRY.get_public_key));
 }
@@ -134,6 +155,13 @@ export async function setupPqwalletAccount(chain, keys, onStatus) {
     let registerTx = null;
     onStatus({ step: "checking", message: "Checking the account" });
     let info = await pqwalletInfo(chain, account);
+    if (info.deployed) {
+        // something is installed already (an older two-step activation, or the command-line tool): go on only
+        // if it is this contract and locked, since registering a key on anything else would look finished and not be
+        const before = await checkPqwalletAccount(chain, account);
+        if (!accountSound(before))
+            throw new Error(unsoundReason(before, "nothing was sent. Finish it with the koinos-pq command-line tool (lock), or use a new account"));
+    }
     if (!info.deployed) {
         const mana = await chain.mana(account);
         if (mana < costs.requiredMana)
@@ -190,6 +218,9 @@ export async function setupPqwalletAccount(chain, keys, onStatus) {
     if (!pk || pk.length !== keys.publicKey.length || !pk.every((b, i) => b === keys.publicKey[i])) {
         throw new Error("this account is registered to a different post-quantum key; it was not added");
     }
+    const after = await checkPqwalletAccount(chain, account);
+    if (!accountSound(after))
+        throw new Error(unsoundReason(after, "the activation is not complete"));
     onStatus({ step: "done", message: "The account answers only to this wallet's ML-DSA-44 key" });
     return { account, uploadTx, registerTx };
 }
